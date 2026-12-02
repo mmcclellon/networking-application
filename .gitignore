@@ -208,6 +208,10 @@ tempCodeRunnerFile.py
 # Ruff stuff:
 .ruff_cache/
 
+# macOS system files
+.DS_Store
+**/.DS_Store
+
 # PyPI configuration file
 .pypirc
 
