@@ -7,6 +7,8 @@ import ssl
 import os
 import configparser
 
+from decimal import Decimal, InvalidOperation
+
 # Settings are read from config.ini in the project root folder
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 config = configparser.ConfigParser()
@@ -28,6 +30,22 @@ def create_tls_context():
     context.minimum_version = ssl.TLSVersion.TLSv1_2  
     context.load_verify_locations(CA_FILE)
     return context
+
+def dollars_to_cents(value):
+    try:
+        amount = Decimal(value.strip())
+    except InvalidOperation:
+        raise ValueError("Please enter a valid dollar amount")
+
+    if not amount.is_finite() or amount <= 0:
+        raise ValueError("Amount must be greater than zero")
+
+    cents = amount * 100
+
+    if cents != cents.to_integral_value():
+        raise ValueError("Use no more than two decimal places")
+
+    return int(cents)
 
 # Connect to SOLD! server
 def start_client():
@@ -116,7 +134,11 @@ def start_client():
 
         try:
             while not stop_event.is_set():
-                command = input('Enter command (REGISTER, LOGIN, PING, LOGOUT OR QUIT): ').strip().upper()
+                command = input(
+                    "\nEnter command (REGISTER, LOGIN, PING, " 
+                    "CREATE_AUCTION, LIST_AUCTIONS, PLACE_BID, "
+                    "BID_HISTORY, CLOSE_AUCTION, LOGOUT, QUIT): "
+                ).strip().upper()
 
                 if command == 'QUIT':
                     print('Disconnecting from the server...')
@@ -125,17 +147,61 @@ def start_client():
                 if stop_event.is_set():
                     break
 
-                
+                valid_commands = {
+                    "REGISTER",
+                    "LOGIN",
+                    "PING",
+                    "CREATE_AUCTION",
+                    "LIST_AUCTIONS",
+                    "PLACE_BID",
+                    "BID_HISTORY",
+                    "CLOSE_AUCTION",
+                    "LOGOUT"
+                }
+
+                if command not in valid_commands:
+                    print("Unknown command. Please try again.")
+                    continue
+
                 message = {"type": command}
-                if command in ('REGISTER', 'LOGIN'):
-                    message["username"] = input('Username: ').strip()
-                    message["password"] = getpass.getpass('Password: ')
+
+                try:
+                    if command in ('REGISTER', 'LOGIN'):
+                        message["username"] = input('Username: ').strip()
+                        message["password"] = getpass.getpass('Password: ')
+                    
+                    elif command == "CREATE_AUCTION":
+                        message["title"] = input("Auction title: ").strip()
+                        message["starting_price"] = dollars_to_cents(
+                            input("Starting price ($): ")
+                        )
+                    
+                    elif command == "PLACE_BID":
+                        message["auction_id"] = int(input("Auction ID: "))
+                        message["amount"] = dollars_to_cents(
+                            input("Bid amount ($): ")
+                        )
+                    
+                    elif command in ("BID_HISTORY", "CLOSE_AUCTION"):
+                        message["auction_id"] = int(
+                            input("Auction ID: ")
+                        )
+
+                    #LIST_AUCTIONS and PING need no extra fields
+                except ValueError as error:
+                    print("Invalid input:", error)
+                    continue
+
+                if stop_event.is_set():
+                    break
 
                 try:
                     send_message(message)
+                    
                 except OSError:
                     print('Unable to send message.')
                     break
+
         except (KeyboardInterrupt, EOFError):
             print("\nClient stopping")
         
