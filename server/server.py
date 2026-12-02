@@ -8,6 +8,15 @@ import configparser
 from database.database import init_db, create_user, get_user
 from server.auth import new_salt, hash_password, verify_password, is_valid_username, is_valid_password
 
+from database.auctions import (
+    init_auction_tables,
+    create_auction,
+    list_auctions,
+    place_bid,
+    get_bid_history,
+    close_auction
+)
+
 # Settings are read from config.ini in the project root folder
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 config = configparser.ConfigParser()
@@ -24,7 +33,17 @@ HANDSHAKE_TIMEOUT = 10
 
 
 # Every message type the server understands
-KNOWN_MESSAGES = {'PING', 'REGISTER', 'LOGIN', 'LOGOUT'}
+KNOWN_MESSAGES = {
+    'PING', 
+    'REGISTER', 
+    'LOGIN', 
+    'LOGOUT',
+    'CREATE_AUCTION',
+    'LIST_AUCTIONS',
+    'PLACE_BID',
+    'BID_HISTORY',
+    'CLOSE_AUCTION'
+}
 
 # Message types allowed BEFORE logging in. Everything else requires LOGIN first.
 PUBLIC_MESSAGES = {'PING', 'REGISTER', 'LOGIN'}
@@ -94,6 +113,91 @@ def handle_login(request, current_user):
 
     return {"type": "LOGIN_SUCCESS", "username": username}, username
 
+
+def handle_auction_request(request, current_user):
+    message_type = request["type"]
+
+    # current_user is the username from the logged-in session
+    user = get_user(current_user)
+
+    if user is None:
+        return failure(
+            "ERROR",
+            "USER_NOT_FOUND",
+            "Authenticated user not found"
+        )
+    
+    user_id = user["id"]
+
+    try:
+        if message_type == "CREATE_AUCTION":
+            auction_id = create_auction(
+                seller_id=user_id,
+                title=request["title"],
+                starting_price=request["starting_price"]
+            )
+
+            return {
+                "type": "AUCTION_CREATED",
+                "auction_id": auction_id
+            }
+        
+        elif message_type == "LIST_AUCTIONS":
+            auctions = list_auctions()
+
+            return {
+                "type": "AUCTION_LIST",
+                "auctions": auctions
+            }
+        
+        elif message_type == "PLACE_BID":
+            bid_id = place_bid(
+                auction_id=request["auction_id"],
+                bidder_id=user_id,
+                amount=request["amount"]
+            )
+
+            return {
+                "type": "BID_ACCEPTED",
+                "bid_id": bid_id
+            }
+
+        elif message_type == "BID_HISTORY":
+            history = get_bid_history(
+                auction_id=request["auction_id"]
+            )
+
+            return {
+                "type": "BID_HISTORY",
+                "bids": history
+            }
+
+        elif message_type == "CLOSE_AUCTION":
+            close_auction(
+                auction_id=request["auction_id"],
+                seller_id=user_id
+            )
+
+            return {
+                "type": "AUCTION_CLOSED",
+                "auction_id": request["auction_id"]
+            }
+
+    except KeyError as error:
+        return failure(
+            "ERROR",
+            "MISSING_FIELDS",
+            f"Required field missing: {error.args[0]}"
+        )
+
+    except (ValueError, TypeError) as error:
+        return failure(
+            "ERROR",
+            "INVALID_REQUEST",
+            str(error)
+        )
+
+
 def process_request(request, current_user, address):
     # Works out the reply to one message.
     # Returns response, current_user, close_connection
@@ -121,6 +225,20 @@ def process_request(request, current_user, address):
         if username is not None:
             current_user = username
         print(f'[{address[0]}] LOGIN {request.get("username")!r} -> {response.get("code", "OK")}')
+        return response, current_user, False
+
+    if message_type in {
+        'CREATE_AUCTION',
+        'LIST_AUCTIONS',
+        'PLACE_BID',
+        'BID_HISTORY',
+        'CLOSE_AUCTION'
+    }:
+        response = handle_auction_request(
+            request,
+            current_user
+        )
+
         return response, current_user, False
 
     # LOGOUT: reply GOODBYE, then handle_client closes the connection
@@ -206,6 +324,7 @@ def handle_secure_client(raw_connection, address, tls_context):
 
 def start_server():
     init_db()
+    init_auction_tables()
 
     tls_context = create_tls_context()
 

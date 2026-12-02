@@ -1,6 +1,7 @@
 
 import sqlite3
 from .database import DB_PATH
+from datetime import datetime, timezone
 
 
 def get_connection(db_path=DB_PATH):
@@ -56,21 +57,31 @@ def init_auction_tables(db_path=DB_PATH):
         """)
 
 
-def create_auction(seller_id, title, starting_price,
-                   db_path=DB_PATH):
+def create_auction(seller_id, title, starting_price, db_path=DB_PATH):
     validate_id(seller_id, "Seller ID")
     validate_amount(starting_price)
 
     if not isinstance(title, str) or not title.strip():
         raise ValueError("Auction title cannot be empty")
 
+    # Generate the timestamp BEFORE inserting the auction
+    created_at = datetime.now(timezone.utc).isoformat()
+
     with get_connection(db_path) as connection:
         cursor = connection.execute("""
             INSERT INTO auctions (
-                seller_id, title, starting_price
+                seller_id,
+                title,
+                starting_price,
+                created_at
             )
-            VALUES (?, ?, ?)
-        """, (seller_id, title.strip(), starting_price))
+            VALUES (?, ?, ?, ?)
+        """, (
+            seller_id,
+            title.strip(),
+            starting_price,
+            created_at
+        ))
 
         return cursor.lastrowid
 
@@ -166,10 +177,22 @@ def place_bid(auction_id, bidder_id, amount,
                 "Bid must exceed the current price"
             )
 
+        created_at = datetime.now(timezone.utc).isoformat()
+
         cursor = connection.execute("""
-            INSERT INTO bids (auction_id, bidder_id, amount)
-            VALUES (?, ?, ?)
-        """, (auction_id, bidder_id, amount))
+            INSERT INTO bids (
+                auction_id,
+                bidder_id,
+                amount,
+                created_at
+            )
+            VALUES (?, ?, ?, ?)
+        """, (
+            auction_id,
+            bidder_id,
+            amount,
+            created_at
+        ))
 
         connection.commit()
         return cursor.lastrowid
