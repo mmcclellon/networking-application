@@ -3,12 +3,31 @@ import json
 import threading
 import time
 import getpass
+import ssl
+import os
+import configparser
 
-HOST = 'localhost'
-PORT = 5001
+# Settings are read from config.ini in the project root folder
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+config = configparser.ConfigParser()
+if not config.read(os.path.join(PROJECT_ROOT, 'config.ini'), encoding='utf-8'):
+    raise SystemExit(f'config.ini not found in {PROJECT_ROOT}')
+
+HOST = config.get('client', 'server_ip')
+PORT = config.getint('client', 'server_port')
+CA_FILE = os.path.join(PROJECT_ROOT, config.get('client', 'ca_file'))
+SERVER_NAME = config.get('client', 'server_name')
 
 HEARTBEAT_INTERVAL = 10
 HEARTBEAT_TIMEOUT = 5
+
+def create_tls_context():
+    # PROTOCOL_TLS_CLIENT checks the server's certificate and name by default.
+    # Only our own server certificate is trusted, so an impostor server is rejected.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2  
+    context.load_verify_locations(CA_FILE)
+    return context
 
 # Connect to SOLD! server
 def start_client():
@@ -18,9 +37,13 @@ def start_client():
 
     last_ping = [None]
 
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
+    tls_context = create_tls_context()
+
+    # wrap_socket adds TLS: connect() now also does the handshake, and every message after it is encrypted.
+    # Do not call settimeout() on this socket: the receiver and sender threads share it, which is only safe in blocking mode.
+    with tls_context.wrap_socket(socket.socket(socket.AF_INET, socket.SOCK_STREAM), server_hostname=SERVER_NAME) as client:
         client.connect((HOST, PORT))
-        print('Connected to SOLD! server')
+        print(f'Connected to SOLD! server ({client.version()} encrypted)')
 
         def send_message(message):
             message_json = json.dumps(message) + "\n"
@@ -127,4 +150,11 @@ def start_client():
     print("Disconnected from SOLD! server.")
 
 if __name__ == '__main__':
-    start_client()
+    try:
+        start_client()
+    except ssl.SSLCertVerificationError as error:
+        print(f'Refusing to connect: the server certificate could not be verified ({error.verify_message}).')
+    except FileNotFoundError:
+        print(f'Server certificate not found: {CA_FILE}. Copy certs/server.crt from the server machine.')
+    except OSError as error:
+        print(f'Could not connect to the SOLD! server at {HOST}:{PORT} ({error})')
