@@ -1,12 +1,26 @@
 import socket
 import threading
 import json
+import ssl
+import os
+import configparser
 
 from database.database import init_db, create_user, get_user
 from server.auth import new_salt, hash_password, verify_password, is_valid_username, is_valid_password
 
-HOST = "0.0.0.0"
-PORT = 5001
+# Settings are read from config.ini in the project root folder
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+config = configparser.ConfigParser()
+if not config.read(os.path.join(PROJECT_ROOT, 'config.ini'), encoding='utf-8'):
+    raise SystemExit(f'config.ini not found in {PROJECT_ROOT}')
+
+HOST = config.get('server', 'host')
+PORT = config.getint('server', 'port')
+CERT_FILE = os.path.join(PROJECT_ROOT, config.get('server', 'cert_file'))
+KEY_FILE = os.path.join(PROJECT_ROOT, config.get('server', 'key_file'))
+
+# Seconds a new connection gets to finish the TLS handshake before it is dropped
+HANDSHAKE_TIMEOUT = 10
 
 
 # Every message type the server understands
@@ -162,8 +176,38 @@ def handle_client(connection, address):
 
         print(f'Disconnected: {address}')
 
+def create_tls_context():
+    # TLS encrypts every message and detects any change to it in transit
+    # The certificate proves to clients that they are talking to the real SOLD! server.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2  # refuse old, insecure SSL/TLS versions
+    try:
+        context.load_cert_chain(CERT_FILE, KEY_FILE)
+    except FileNotFoundError:
+        raise SystemExit(f'TLS certificate or key not found ({CERT_FILE}, {KEY_FILE}). See "Set up TLS" in the README.')
+    return context
+
+def handle_secure_client(raw_connection, address, tls_context):
+    # Runs in the client's own thread: does the TLS handshake, then passes the encrypted
+    # connection to handle_client. Doing the handshake here instead of in the accept loop
+    # means a slow or non-TLS client cannot stop other clients from connecting.
+    raw_connection.settimeout(HANDSHAKE_TIMEOUT)
+    try:
+        connection = tls_context.wrap_socket(raw_connection, server_side=True)
+    except (ssl.SSLError, OSError) as error:
+        print(f'TLS handshake failed with {address}: {error}')
+        raw_connection.close()
+        return
+
+    connection.settimeout(None)  # handshake done, so wait for messages as long as needed
+    handle_client(connection, address)
+
+
+
 def start_server():
-    init_db() 
+    init_db()
+
+    tls_context = create_tls_context()
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -172,14 +216,14 @@ def start_server():
 
         server.listen(5)
 
-        print(f'SOLD! server starting on port {PORT}')
+        print(f'SOLD! server starting on port {PORT} (TLS enabled)')
 
         while True:
             connection, address = server.accept()
 
             client_thread = threading.Thread(
-                target=handle_client,
-                args=(connection, address),
+                target=handle_secure_client,
+                args=(connection, address, tls_context),
                 daemon=True
             )
 
