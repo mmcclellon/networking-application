@@ -4,6 +4,7 @@ import json
 import ssl
 import os
 import configparser
+import time
 
 from database.database import init_db, create_user, get_user
 from server.auth import new_salt, hash_password, verify_password, is_valid_username, is_valid_password
@@ -31,6 +32,8 @@ KEY_FILE = os.path.join(PROJECT_ROOT, config.get('server', 'key_file'))
 # Seconds a new connection gets to finish the TLS handshake before it is dropped
 HANDSHAKE_TIMEOUT = 10
 
+# Maximum inactivity after a successful TLS connection
+CLIENT_IDLE_TIMEOUT = 30
 
 # Every message type the server understands
 KNOWN_MESSAGES = {
@@ -247,52 +250,137 @@ def process_request(request, current_user, address):
 
 
 def handle_client(connection, address):
-    # Handles messages from one connected client
     print(f'Connected: {address}')
-    current_user = None #username of the currently logged in user (None = not logged in)
 
-    with connection:
-        with connection.makefile("r", encoding="utf-8", errors="replace") as reader:
-            while True:
+    current_user = None
+
+    # Keep track of the most recent client activity
+    last_activity = [time.monotonic()]
+    activity_lock = threading.Lock()
+
+    # Signals the monitoring thread to stop
+    stop_event = threading.Event()
+
+    def monitor_inactivity():
+        while not stop_event.wait(1):
+            with activity_lock:
+                idle_time = (
+                    time.monotonic() - last_activity[0]
+                )
+
+            if idle_time >= CLIENT_IDLE_TIMEOUT:
+                print(
+                    f'Client {address} timed out '
+                    f'after {idle_time:.1f} seconds'
+                )
+
+                # Wake up the blocking readline() by shutting down the connection.
                 try:
-                    message = reader.readline()
+                    connection.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
 
-                    if not message:
-                        break
-                    request = json.loads(message)
+                break
 
-                    response, current_user, close_connection = process_request(request, current_user, address)
+    monitor_thread = threading.Thread(
+        target=monitor_inactivity,
+        daemon=True
+    )
+    monitor_thread.start()
 
+    try:
+        with connection:
+            with connection.makefile(
+                "r",
+                encoding="utf-8",
+                errors="replace"
+            ) as reader:
 
-                    response_json = json.dumps(response) + "\n"
-                    connection.sendall(response_json.encode("utf-8"))
-
-                    if close_connection:
-                        break
-
-                except json.JSONDecodeError:
-                    response = {"type":"ERROR","message":"Invalid JSON"}
+                while True:
                     try:
-                        connection.sendall((json.dumps(response) + "\n").encode("utf-8"))
-                    except OSError:
-                        break
-                except (ConnectionError, OSError):
-                    print(f'Connection lost: {address}')
-                    break
-                except Exception as error:
-                    print(f'Error handling message from {address}: {error!r}')
-                    response = {"type":"ERROR", "code":"SERVER_ERROR", "message":"Server could not process that message"}
-                    try:
-                        connection.sendall((json.dumps(response) + "\n").encode("utf-8"))
-                    except OSError:
+                        message = reader.readline()
+
+                        if not message:
+                            break
+
+                        # Reset timer after a complete message.
+                        with activity_lock:
+                            last_activity[0] = time.monotonic()
+
+                        request = json.loads(message)
+
+                        response, current_user, close_connection = (
+                            process_request(
+                                request,
+                                current_user,
+                                address
+                            )
+                        )
+
+                        response_json = (
+                            json.dumps(response) + "\n"
+                        )
+
+                        connection.sendall(
+                            response_json.encode("utf-8")
+                        )
+
+                        if close_connection:
+                            break
+
+                    except json.JSONDecodeError:
+                        response = {
+                            "type": "ERROR",
+                            "message": "Invalid JSON"
+                        }
+
+                        try:
+                            connection.sendall(
+                                (
+                                    json.dumps(response) + "\n"
+                                ).encode("utf-8")
+                            )
+                        except OSError:
+                            break
+
+                    except (ConnectionError, OSError):
+                        print(f'Connection lost: {address}')
                         break
 
+                    except Exception as error:
+                        print(
+                            f'Error handling message from '
+                            f'{address}: {error!r}'
+                        )
+
+                        response = {
+                            "type": "ERROR",
+                            "code": "SERVER_ERROR",
+                            "message":
+                                "Server could not process that message"
+                        }
+
+                        try:
+                            connection.sendall(
+                                (
+                                    json.dumps(response) + "\n"
+                                ).encode("utf-8")
+                            )
+                        except OSError:
+                            break
+
+    finally:
+        # Stop the inactivity monitor.
+        stop_event.set()
+        monitor_thread.join(timeout=2)
+
+        # Remove the client from the logged-in users.
         if current_user is not None:
             with online_users_lock:
                 online_users.discard(current_user)
-            
 
         print(f'Disconnected: {address}')
+
 
 def create_tls_context():
     # TLS encrypts every message and detects any change to it in transit
