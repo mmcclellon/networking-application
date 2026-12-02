@@ -1,11 +1,6 @@
 
 import sqlite3
-from pathlib import Path
-
-# IMPORTANT:
-# Replace this with the existing authentication database path.
-# Both components should use the same SQLite file.
-DB_PATH = Path(__file__).resolve().parent / "sold.db"
+from .database import DB_PATH
 
 
 def get_connection(db_path=DB_PATH):
