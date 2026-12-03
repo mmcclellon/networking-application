@@ -405,7 +405,9 @@ def handle_secure_client(raw_connection, address, tls_context):
         raw_connection.close()
         return
 
-    connection.settimeout(None)  # handshake done, so wait for messages as long as needed
+    # Handshake done. A read that waits longer than CLIENT_IDLE_TIMEOUT raises TimeoutError, so a crashed or
+    # silent client is disconnected and logged out (works on Windows, where shutdown() alone does not wake the read)
+    connection.settimeout(CLIENT_IDLE_TIMEOUT)
     handle_client(connection, address)
 
 
