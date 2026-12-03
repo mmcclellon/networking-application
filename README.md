@@ -39,6 +39,25 @@ University of Memphis students that are interested in buying or selling items th
 
 **Requirements:** Python 3.8 or newer. No extra packages are needed. Run every command from the project's root folder.
 
+**Set up TLS (once, on the server machine)**
+
+All traffic between client and server is encrypted with TLS. The server needs a certificate (`certs/server.crt`, public) and a private key (`certs/server.key`, secret). From the root folder:
+
+Windows (PowerShell, uses the OpenSSL that comes with Git):
+```
+mkdir certs
+& "C:\Program Files\Git\usr\bin\openssl.exe" req -x509 -newkey rsa:2048 -nodes -keyout certs/server.key -out certs/server.crt -days 365 -subj "/CN=sold-server" -addext "subjectAltName=DNS:sold-server"
+```
+Mac/Linux:
+```
+mkdir certs
+openssl req -x509 -newkey rsa:2048 -nodes -keyout certs/server.key -out certs/server.crt -days 365 -subj "/CN=sold-server" -addext "subjectAltName=DNS:sold-server"
+```
+- Every client machine needs the same `certs/server.crt` (it is in the repo). The client only connects to a server that holds the matching key.
+- Never share or commit `certs/server.key` (`.gitignore` blocks it).
+- If you create a new certificate, give every client machine the new `server.crt`.
+- Port and file paths are set in `config.ini`.
+
 **1. Start the server (server machine)**
 ```
 python -m server.server
@@ -49,7 +68,7 @@ python -m server.server
 - If the firewall asks, allow Python on private networks (port **5001**).
 
 **2. Start a client (on a different machine on the same network)**
-1. Open `client/client.py` and set `HOST` to the server's IP address, e.g. `HOST = '192.168.1.25'`
+1. Open `config.ini` and under `[client]` set `server_ip` to the server's IP address, e.g. `server_ip = 192.168.1.25`. Make sure `certs/server.crt` is the server's certificate.
 2. Run:
 ```
 python -m client.client
