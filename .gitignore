@@ -226,5 +226,7 @@ __marimo__/
 
 *.db
 
+*.db.backup
+
 # TLS private key - never commit it (certs/server.crt is public and is committed)
 *.key
