@@ -81,11 +81,14 @@ Start more clients on other machines to test multiple users at once.
 |---|---|
 | `REGISTER` | Create an account. Username: 3–20 letters, digits or `_`. Password: 8–128 characters. |
 | `LOGIN` | Log in. The password is hidden while typing. |
-| `PING` | Check the connection. The client also sends a heartbeat automatically every 10 seconds. |
+| `PING` | Check the connection. The client also sends a heartbeat automatically every 15 seconds. |
 | `LOGOUT` | Log out and disconnect. |
 | `QUIT` | Close the client. |
 
 All commands except `REGISTER`, `LOGIN` and `PING` require logging in first.
 
 **Auction interface prototype**
-`auction_interface.py` previews the auction menu (view auctions, place bids, refresh) using sample data. It is not connected to the server yet. Run it with `python auction_interface.py`.
+`auction_interface.py` previews the auction menu (view auctions, place bids, refresh) using sample data. 
+
+**SOLD server commands list**
+(CREATE_AUCTION, LIST_AUCTIONS, PLACE_BID, BID_HISTORY, CLOSE_AUCTION) 
